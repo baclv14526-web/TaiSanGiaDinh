@@ -1,0 +1,103 @@
+name: Build & Release Signed APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Chấp nhận license Android SDK
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Chuẩn bị keystore
+        env:
+          KS_B64: ${{ secrets.KEYSTORE_BASE64 }}
+          KS_PW: ${{ secrets.KEYSTORE_PASSWORD }}
+          ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PW: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          KS_FILE="$RUNNER_TEMP/release.jks"
+          ALIAS="${ALIAS:-taisan}"
+          if [ -n "$KS_B64" ] && [ -n "$KS_PW" ]; then
+            echo "$KS_B64" | base64 -d > "$KS_FILE"
+            KEY_PW="${KEY_PW:-$KS_PW}"
+          else
+            echo "::warning::Chưa có secrets, dùng khóa tạm. Bản sau sẽ không cài đè được."
+            KS_PW=$(openssl rand -hex 16)
+            KEY_PW="$KS_PW"
+            echo "::add-mask::$KS_PW"
+            keytool -genkeypair -keystore "$KS_FILE" -alias "$ALIAS" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$KS_PW" -keypass "$KEY_PW" \
+              -dname "CN=TaiSanGiaDinh, C=VN"
+          fi
+          {
+            echo "KEYSTORE_PATH=$KS_FILE"
+            echo "KEYSTORE_PASSWORD=$KS_PW"
+            echo "KEY_ALIAS=$ALIAS"
+            echo "KEY_PASSWORD=$KEY_PW"
+          } >> "$GITHUB_ENV"
+
+      - name: Build APK
+        env:
+          BUILD_VERSION_CODE: ${{ github.run_number }}
+          BUILD_VERSION_NAME: 1.0.${{ github.run_number }}
+        run: gradle :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Xóa keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.jks"
+
+      - name: Kiểm tra chữ ký và đổi tên APK
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$APKSIGNER" verify --print-certs "$APK"
+          mkdir -p out
+          cp "$APK" "out/TaiSanGiaDinh-v1.0.${{ github.run_number }}.apk"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TaiSanGiaDinh-apk-${{ github.run_number }}
+          path: out/*.apk
+
+      - name: Cập nhật tag latest
+        run: |
+          git tag -f latest
+          git push -f origin latest
+
+      - name: Publish Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: "Tài sản gia đình - build #${{ github.run_number }}"
+          body: |
+            Tải file .apk bên dưới trên điện thoại rồi mở để cài.
+            Nếu chưa cấu hình keystore cố định: hãy xuất .zip trong app, gỡ bản cũ, cài bản mới rồi nhập lại.
+          files: out/*.apk
+          make_latest: true
