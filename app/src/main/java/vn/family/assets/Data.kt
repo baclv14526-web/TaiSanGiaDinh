@@ -14,19 +14,25 @@ import java.util.zip.*
 
 fun newId() = UUID.randomUUID().toString()
 
-@Serializable data class Member(val id: String = newId(), val name: String)
+@Serializable data class Member(val id: String = newId(), val name: String, val deletedAt: Long? = null)
 @Serializable data class Item(
     val id: String = newId(), val name: String = "", val category: String = CATEGORIES[0],
     val ownerId: String? = null, // null = đồ chung
     val location: String = "", val condition: String = CONDITIONS[0],
     val bought: String = "", val expires: String = "", val features: String = "",
     val species: String = "", val harvest: String = "", val note: String = "",
-    val media: List<String> = emptyList()
+    val media: List<String> = emptyList(),
+    val deletedAt: Long? = null // khác null = đang trong thùng rác
 ) {
     val expired get() = runCatching { LocalDate.parse(expires).isBefore(LocalDate.now()) }.getOrDefault(false)
     val discard get() = condition == "Hỏng - cần vứt" || expired
 }
 @Serializable data class Db(val members: List<Member> = emptyList(), val items: List<Item> = emptyList())
+
+const val TRASH_DAYS = 30
+private const val DAY = 86_400_000L
+fun daysLeft(deletedAt: Long) = (TRASH_DAYS - (System.currentTimeMillis() - deletedAt) / DAY).coerceAtLeast(0)
+private fun tooOld(t: Long?) = t != null && System.currentTimeMillis() - t >= TRASH_DAYS * DAY
 
 val CATEGORIES = listOf("Quần áo", "Giày dép", "Chăn màn", "Điện máy", "Phương tiện", "Gia dụng",
     "Đồ làm vườn", "Cây cối", "Ao cá", "Nhà cửa", "Tường rào", "Giấy tờ - Sổ sách", "Khác")
@@ -62,6 +68,21 @@ object Store {
         val used = db.items.flatMap { it.media }.toSet()
         mediaDir.listFiles()?.filter { it.name !in used }?.forEach { it.delete() }
     }
+
+    /** Xóa vĩnh viễn; đồ của thành viên bị xóa hẳn sẽ thành đồ chung. */
+    fun destroy(itemIds: Set<String> = emptySet(), memberIds: Set<String> = emptySet()) {
+        if (loadError || (itemIds.isEmpty() && memberIds.isEmpty())) return
+        val gone = db.items.filter { it.id in itemIds }
+        save(Db(db.members.filter { it.id !in memberIds },
+            db.items.filter { it.id !in itemIds }.map { if (it.ownerId in memberIds) it.copy(ownerId = null) else it }))
+        // Chỉ xóa file của món bị hủy, không đụng ảnh đang chọn dở
+        val used = db.items.flatMap { it.media }.toSet()
+        gone.flatMap { it.media }.filter { it !in used }.forEach { File(mediaDir, it).delete() }
+    }
+
+    fun purge() = destroy(
+        db.items.filter { tooOld(it.deletedAt) }.map { it.id }.toSet(),
+        db.members.filter { tooOld(it.deletedAt) }.map { it.id }.toSet())
 
     fun addMedia(c: Context, uri: Uri): String {
         val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(c.contentResolver.getType(uri)) ?: "bin"

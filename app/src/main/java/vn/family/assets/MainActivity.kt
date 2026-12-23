@@ -2,7 +2,6 @@ package vn.family.assets
 
 import android.content.Intent
 import android.os.Bundle
-import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.*
@@ -22,6 +21,11 @@ import java.io.File
 import java.time.LocalDate
 
 class MainActivity : ComponentActivity() {
+    override fun onStart() {
+        super.onStart()
+        runCatching { Store.purge() }
+    }
+
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
         Store.init(applicationContext)
@@ -32,16 +36,18 @@ class MainActivity : ComponentActivity() {
 @Composable fun App() {
     var editing by remember { mutableStateOf<Item?>(null) }
     var members by remember { mutableStateOf(false) }
-    BackHandler(editing != null || members) { editing = null; members = false }
+    var trash by remember { mutableStateOf(false) }
+    BackHandler(editing != null || members || trash) { editing = null; members = false; trash = false }
     val draft = editing
     when {
         draft != null -> Editor(draft) { editing = null }
         members -> Members { members = false }
-        else -> Home({ editing = it }, { members = true })
+        trash -> Trash { trash = false }
+        else -> Home({ editing = it }, { members = true }, { trash = true })
     }
 }
 
-@Composable fun Home(edit: (Item) -> Unit, openMembers: () -> Unit) {
+@Composable fun Home(edit: (Item) -> Unit, openMembers: () -> Unit, openTrash: () -> Unit) {
     val c = LocalContext.current
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
@@ -61,9 +67,10 @@ class MainActivity : ComponentActivity() {
     pending?.let { u -> Confirm("Nhập file sẽ THAY toàn bộ dữ liệu hiện tại?", { pending = null }) { io("Đã nhập dữ liệu") { Store.import(c, u) } } }
 
     val db = Store.db
-    val names = db.members.associate { it.id to it.name }
+    val names = db.members.filter { it.deletedAt == null }.associate { it.id to it.name }
     val q = query.trim().plain()
     val list = db.items.filter { i ->
+        i.deletedAt == null &&
         (cat == "Mọi loại" || i.category == cat) &&
         (owner == "Mọi người" || (names[i.ownerId] ?: "Đồ chung") == owner) &&
         (!discardOnly || i.discard) &&
@@ -72,7 +79,8 @@ class MainActivity : ComponentActivity() {
     Column {
         if (Store.loadError) Text("Không đọc được dữ liệu. Hãy nhập lại từ file .zip.", color = MaterialTheme.colorScheme.error)
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        Row {
+        Row(Modifier.horizontalScroll(rememberScrollState())) {
+            TextButton(openTrash, enabled = !busy) { Text("Thùng rác") }
             TextButton(openMembers, enabled = !busy) { Text("Thành viên") }
             TextButton({ exporter.launch("tai-san-${LocalDate.now()}.zip") }, enabled = !busy) { Text("Xuất zip") }
             TextButton({ importer.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }, enabled = !busy) { Text("Nhập zip") }
@@ -105,21 +113,35 @@ class MainActivity : ComponentActivity() {
     val picker = rememberLauncherForActivityResult(OpenMultipleDocuments()) { uris ->
         scope.launch {
             copying = true
-            val added = withContext(Dispatchers.IO) { uris.mapNotNull { runCatching { Store.addMedia(c, it) }.getOrNull() } }
+            var images = i.media.count { mimeOf(it).startsWith("image/") }
+            var videos = i.media.count { mimeOf(it).startsWith("video/") }
+            var skipped = 0
+            val allowed = uris.filter { u ->
+                val type = c.contentResolver.getType(u).orEmpty()
+                val ok = when {
+                    type.startsWith("image/") -> images++ < MAX_IMAGES
+                    type.startsWith("video/") -> videos++ < MAX_VIDEOS
+                    else -> true
+                }
+                if (!ok) skipped++
+                ok
+            }
+            val added = withContext(Dispatchers.IO) { allowed.mapNotNull { runCatching { Store.addMedia(c, it) }.getOrNull() } }
             i = i.copy(media = i.media + added)
+            if (skipped > 0) Toast.makeText(c, "Bỏ qua $skipped tệp: tối đa $MAX_IMAGES ảnh, $MAX_VIDEOS video", Toast.LENGTH_LONG).show()
             copying = false
         }
     }
     val garden = i.category == "Cây cối" || i.category == "Ao cá"
-    val owners = listOf<Member?>(null) + Store.db.members
+    val owners = listOf<Member?>(null) + Store.db.members.filter { it.deletedAt == null }
     fun dateOk(s: String) = s.isBlank() || runCatching { LocalDate.parse(s) }.isSuccess
-    if (ask) Confirm("Xóa \"${start.name}\"?", { ask = false }) {
-        Store.save(Store.db.copy(items = Store.db.items.filter { it.id != i.id })); Store.cleanMedia(); close()
+    if (ask) Confirm("Chuyển \"${start.name}\" vào thùng rác? (giữ $TRASH_DAYS ngày)", { ask = false }) {
+        Store.save(Store.db.copy(items = Store.db.items.map { if (it.id == i.id) it.copy(deletedAt = System.currentTimeMillis()) else it })); close()
     }
     Column(Modifier.verticalScroll(rememberScrollState()).imePadding()) {
         Field("Tên", i.name) { i = i.copy(name = it) }
         Picker(i.category, CATEGORIES) { i = i.copy(category = it) }
-        IndexPicker(Store.db.members.find { it.id == i.ownerId }?.name ?: "Đồ chung", owners.map { it?.name ?: "Đồ chung" }, { n -> i = i.copy(ownerId = owners[n].let { it?.id }) })
+        IndexPicker(owners.find { it?.id == i.ownerId }?.name ?: "Đồ chung", owners.map { it?.name ?: "Đồ chung" }, { n -> i = i.copy(ownerId = owners[n].let { it?.id }) })
         Picker(i.condition, CONDITIONS) { i = i.copy(condition = it) }
         Field("Vị trí", i.location) { i = i.copy(location = it) }
         Field("Ngày mua / trồng / thả (2026-12-24)", i.bought) { i = i.copy(bought = it) }
@@ -131,16 +153,27 @@ class MainActivity : ComponentActivity() {
         }
         Field("Ghi chú", i.note) { i = i.copy(note = it) }
         OutlinedButton({ picker.launch(arrayOf("image/*", "video/*", "application/pdf")) }, enabled = !copying) { Text(if (copying) "Đang chép..." else "Thêm ảnh / video / PDF") }
-        i.media.forEach { name ->
-            val f = File(Store.mediaDir, name)
-            val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(f.extension) ?: "*/*"
-            if (type.startsWith("image/")) AsyncImage(f, name, Modifier.fillMaxWidth().height(180.dp))
-            Row {
-                TextButton({
-                    val u = FileProvider.getUriForFile(c, "${c.packageName}.files", f)
-                    runCatching { c.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(u, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
-                }) { Text("Mở ${type.substringBefore('/')}") }
-                TextButton({ i = i.copy(media = i.media - name) }) { Text("Gỡ") }
+        val shown = i.media.filter { mimeOf(it).startsWith("image/") || mimeOf(it).startsWith("video/") }
+        var viewing by remember { mutableStateOf<Int?>(null) }
+        viewing?.let { MediaViewer(shown, it) { viewing = null } }
+        Text("Ảnh ${shown.count { mimeOf(it).startsWith("image/") }}/$MAX_IMAGES • Video ${shown.count { mimeOf(it).startsWith("video/") }}/$MAX_VIDEOS")
+        Row(Modifier.horizontalScroll(rememberScrollState())) {
+            i.media.forEach { name ->
+                val f = File(Store.mediaDir, name)
+                val type = mimeOf(name)
+                Column(Modifier.padding(end = 8.dp)) {
+                    OutlinedCard({
+                        if (name in shown) viewing = shown.indexOf(name)
+                        else runCatching {
+                            val u = FileProvider.getUriForFile(c, "${c.packageName}.files", f)
+                            c.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(u, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                        }
+                    }, Modifier.size(110.dp)) {
+                        if (type.startsWith("image/")) AsyncImage(f, null, Modifier.fillMaxSize())
+                        else Text(if (type.startsWith("video/")) "▶ Video" else "Tài liệu", Modifier.padding(16.dp))
+                    }
+                    TextButton({ i = i.copy(media = i.media - name) }) { Text("Gỡ") }
+                }
             }
         }
         Button({
@@ -157,9 +190,9 @@ class MainActivity : ComponentActivity() {
     var name by remember { mutableStateOf("") }
     var current by remember { mutableStateOf<Member?>(null) }
     var removing by remember { mutableStateOf<Member?>(null) }
-    removing?.let { m -> Confirm("Xóa ${m.name}? Đồ của người này chuyển thành đồ chung.", { removing = null }) {
+    removing?.let { m -> Confirm("Chuyển ${m.name} vào thùng rác? (giữ $TRASH_DAYS ngày) Đồ của người này tạm tính là đồ chung.", { removing = null }) {
         val db = Store.db
-        Store.save(Db(db.members - m, db.items.map { if (it.ownerId == m.id) it.copy(ownerId = null) else it }))
+        Store.save(db.copy(members = db.members.map { if (it.id == m.id) it.copy(deletedAt = System.currentTimeMillis()) else it }))
         current = null; name = ""
     } }
     Column {
@@ -172,7 +205,7 @@ class MainActivity : ComponentActivity() {
             current = null; name = ""
         }, enabled = name.isNotBlank() && !Store.loadError) { Text(if (current == null) "Thêm" else "Lưu tên") }
         LazyColumn {
-            items(Store.db.members, key = { it.id }) { m ->
+            items(Store.db.members.filter { it.deletedAt == null }, key = { it.id }) { m ->
                 Row {
                     Text(m.name, Modifier.weight(1f).padding(12.dp))
                     TextButton({ current = m; name = m.name }) { Text("Sửa") }
@@ -182,6 +215,39 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
+
+@Composable fun Trash(close: () -> Unit) {
+    var ask by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    ask?.let { (text, action) -> Confirm(text, { ask = null }, action) }
+    val db = Store.db
+    val members = db.members.filter { it.deletedAt != null }
+    val trashed = db.items.filter { it.deletedAt != null }
+    Column {
+        TextButton(close) { Text("← Quay lại") }
+        if (members.isEmpty() && trashed.isEmpty()) Text("Thùng rác trống")
+        LazyColumn {
+            items(members, key = { "m" + it.id }) { m ->
+                TrashRow("Thành viên: ${m.name}", m.deletedAt!!, {
+                    Store.save(Store.db.copy(members = Store.db.members.map { if (it.id == m.id) it.copy(deletedAt = null) else it }))
+                }) { ask = "Xóa VĨNH VIỄN ${m.name}?" to { Store.destroy(memberIds = setOf(m.id)) } }
+            }
+            items(trashed, key = { "i" + it.id }) { i ->
+                TrashRow(i.name, i.deletedAt!!, {
+                    Store.save(Store.db.copy(items = Store.db.items.map { if (it.id == i.id) it.copy(deletedAt = null) else it }))
+                }) { ask = "Xóa VĨNH VIỄN \"${i.name}\"?" to { Store.destroy(itemIds = setOf(i.id)) } }
+            }
+        }
+    }
+}
+
+@Composable fun TrashRow(title: String, deletedAt: Long, restore: () -> Unit, destroy: () -> Unit) =
+    ListItem(
+        headlineContent = { Text(title) },
+        supportingContent = { Text("Còn ${daysLeft(deletedAt)} ngày") },
+        trailingContent = { Row {
+            TextButton(restore) { Text("Khôi phục") }
+            TextButton(destroy) { Text("Xóa") }
+        } })
 
 @Composable fun Field(label: String, value: String, change: (String) -> Unit) =
     OutlinedTextField(value, change, Modifier.fillMaxWidth(), label = { Text(label) })
@@ -201,5 +267,5 @@ class MainActivity : ComponentActivity() {
 
 @Composable fun Confirm(text: String, dismiss: () -> Unit, ok: () -> Unit) = AlertDialog(
     onDismissRequest = dismiss, text = { Text(text) },
-    confirmButton = { TextButton({ ok(); dismiss() }) { Text("Đồng ý") } },
-    dismissButton = { TextButton(dismiss) { Text("Hủy") } })
+    confirmButton = { TextButton({ ok(); dismiss() }) { Text("Có (Y)") } },
+    dismissButton = { TextButton(dismiss) { Text("Không (N)") } })
