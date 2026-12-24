@@ -1,5 +1,6 @@
 package vn.family.assets
 
+import android.app.DatePickerDialog
 import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
@@ -9,17 +10,22 @@ import androidx.activity.result.contract.ActivityResultContracts.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
 import kotlinx.coroutines.*
 import java.io.File
 import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 
 class MainActivity : ComponentActivity() {
     override fun onStart() {
@@ -78,7 +84,7 @@ class MainActivity : ComponentActivity() {
         (cat == "Mọi loại" || i.category == cat) &&
         (owner == "Mọi người" || (names[i.ownerId] ?: "Đồ chung") == owner) &&
         (!discardOnly || i.discard) &&
-        listOf(i.name, i.location, i.features, i.species, i.note).joinToString(" ").plain().contains(q)
+        listOf(i.id, i.name, i.location, i.features, i.species, i.note).joinToString(" ").plain().contains(q)
     }
     // Đổi bộ lọc thì quay về trang đầu
     var limit by remember(query, cat, owner, discardOnly) { mutableIntStateOf(PAGE_SIZE) }
@@ -102,7 +108,7 @@ class MainActivity : ComponentActivity() {
             items(list.take(limit), key = { it.id }) { i ->
                 ListItem(
                     headlineContent = { Text(i.name) },
-                    supportingContent = { Text("${i.category} • ${names[i.ownerId] ?: "Đồ chung"} • ${i.location}\n${i.condition}${if (i.expired) " • HẾT HẠN" else ""}") },
+                    supportingContent = { Text("${i.category} • ${names[i.ownerId] ?: "Đồ chung"} • ${i.location}\n${i.condition}${i.value?.let { " • ${money(it)}" } ?: ""}${if (i.expired) " • HẾT HẠN" else ""}") },
                     modifier = Modifier.clickable(enabled = !busy) { edit(i) })
                 HorizontalDivider()
             }
@@ -147,13 +153,25 @@ class MainActivity : ComponentActivity() {
         Store.save(Store.db.copy(items = Store.db.items.map { if (it.id == i.id) it.copy(deletedAt = System.currentTimeMillis()) else it })); close()
     }
     Column(Modifier.verticalScroll(rememberScrollState()).imePadding()) {
+        val clipboard = LocalClipboardManager.current
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Mã: ${i.id}", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+            TextButton({
+                clipboard.setText(AnnotatedString(i.id))
+                Toast.makeText(c, "Đã sao chép mã", Toast.LENGTH_SHORT).show()
+            }) { Text("Sao chép") }
+        }
         Field("Tên", i.name) { i = i.copy(name = it) }
         Picker(i.category, CATEGORIES) { i = i.copy(category = it) }
         IndexPicker(owners.find { it?.id == i.ownerId }?.name ?: "Đồ chung", owners.map { it?.name ?: "Đồ chung" }, { n -> i = i.copy(ownerId = owners[n].let { it?.id }) })
         Picker(i.condition, CONDITIONS) { i = i.copy(condition = it) }
         Field("Vị trí", i.location) { i = i.copy(location = it) }
-        Field("Ngày mua / trồng / thả (2026-12-24)", i.bought) { i = i.copy(bought = it) }
-        Field("Ngày hết hạn (2027-12-24)", i.expires) { i = i.copy(expires = it) }
+        DateField("Ngày mua / trồng / thả", i.bought) { i = i.copy(bought = it) }
+        DateField("Ngày hết hạn", i.expires) { i = i.copy(expires = it) }
+        OutlinedTextField(i.value?.toString() ?: "", { text -> i = i.copy(value = text.filter { it in '0'..'9' }.take(15).toLongOrNull()) },
+            Modifier.fillMaxWidth(), label = { Text("Giá trị (đồng)") }, singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            supportingText = { i.value?.let { Text(money(it)) } })
         Field("Tính năng", i.features) { i = i.copy(features = it) }
         if (garden) {
             Field("Loại cây / cá", i.species) { i = i.copy(species = it) }
@@ -262,6 +280,21 @@ class MainActivity : ComponentActivity() {
             TextButton(restore) { Text("Khôi phục") }
             TextButton(destroy) { Text("Xóa") }
         } })
+
+@Composable fun DateField(label: String, value: String, change: (String) -> Unit) {
+    val c = LocalContext.current
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        OutlinedButton({
+            val d = runCatching { LocalDate.parse(value) }.getOrDefault(LocalDate.now())
+            DatePickerDialog(c, { _, y, m, day -> change(LocalDate.of(y, m + 1, day).toString()) },
+                d.year, d.monthValue - 1, d.dayOfMonth).show()
+        }, Modifier.weight(1f)) {
+            val shown = runCatching { LocalDate.parse(value).format(DateTimeFormatter.ofPattern("dd/MM/yyyy")) }.getOrDefault("Chọn ngày")
+            Text("📅 $label: $shown")
+        }
+        if (value.isNotBlank()) TextButton({ change("") }) { Text("Bỏ") }
+    }
+}
 
 const val PAGE_SIZE = 20
 

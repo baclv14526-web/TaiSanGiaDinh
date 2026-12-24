@@ -12,7 +12,22 @@ import java.time.LocalDate
 import java.util.UUID
 import java.util.zip.*
 
-fun newId() = UUID.randomUUID().toString()
+private val random = java.security.SecureRandom()
+
+/** UUID v7: 48 bit đầu là thời điểm tạo (mili giây), phần còn lại ngẫu nhiên. */
+fun newId(): String {
+    val high = (System.currentTimeMillis() shl 16) or 0x7000L or random.nextInt(4096).toLong()
+    val low = (random.nextLong() and 0x3FFFFFFFFFFFFFFFL) or Long.MIN_VALUE
+    return UUID(high, low).toString()
+}
+
+/** Đổi mã kiểu cũ của đồ đạc sang v7 và sửa liên kết trong ghi chú. */
+fun Db.upgraded(): Db {
+    val map = items.filter { runCatching { UUID.fromString(it.id).version() }.getOrNull() != 7 }.associate { it.id to newId() }
+    if (map.isEmpty()) return this
+    return copy(items = items.map { it.copy(id = map[it.id] ?: it.id) },
+        plans = plans.map { it.copy(itemId = map[it.itemId] ?: it.itemId) })
+}
 
 @Serializable data class Member(val id: String = newId(), val name: String, val deletedAt: Long? = null)
 @Serializable data class Item(
@@ -20,6 +35,7 @@ fun newId() = UUID.randomUUID().toString()
     val ownerId: String? = null, // null = đồ chung
     val location: String = "", val condition: String = CONDITIONS[0],
     val bought: String = "", val expires: String = "", val features: String = "",
+    val value: Long? = null, // giá trị (đồng)
     val species: String = "", val harvest: String = "", val note: String = "",
     val media: List<String> = emptyList(),
     val deletedAt: Long? = null // khác null = đang trong thùng rác
@@ -38,6 +54,8 @@ const val TRASH_DAYS = 30
 private const val DAY = 86_400_000L
 fun daysLeft(deletedAt: Long) = (TRASH_DAYS - (System.currentTimeMillis() - deletedAt) / DAY).coerceAtLeast(0)
 private fun tooOld(t: Long?) = t != null && System.currentTimeMillis() - t >= TRASH_DAYS * DAY
+
+fun money(v: Long): String = java.text.NumberFormat.getIntegerInstance(java.util.Locale("vi", "VN")).format(v) + " đ"
 
 val CATEGORIES = listOf("Quần áo", "Giày dép", "Chăn màn", "Điện máy", "Phương tiện", "Gia dụng",
     "Đồ làm vườn", "Cây cối", "Ao cá", "Nhà cửa", "Tường rào", "Giấy tờ - Sổ sách", "Khác")
@@ -60,6 +78,7 @@ object Store {
         app = c.applicationContext
         val f = File(dir, "data.json")
         if (f.exists()) runCatching { db = json.decodeFromString<Db>(f.readText()) }.onFailure { loadError = true }
+        if (!loadError) runCatching { db.upgraded().let { if (it != db) save(it) } }
     }
 
     fun save(new: Db) {
@@ -119,6 +138,6 @@ object Store {
         val new = json.decodeFromString<Db>(File(tmp, "data.json").readText())
         File(tmp, "media").listFiles()?.forEach { it.copyTo(File(mediaDir, it.name), overwrite = true) }
         loadError = false
-        save(new); cleanMedia(); tmp.deleteRecursively()
+        save(new.upgraded()); cleanMedia(); tmp.deleteRecursively()
     }
 }
