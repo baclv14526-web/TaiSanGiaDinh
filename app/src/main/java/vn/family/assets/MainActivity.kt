@@ -29,6 +29,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
         Store.init(applicationContext)
+        runCatching { Reminders.sync(applicationContext) }
         setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) { Box(Modifier.safeDrawingPadding().padding(12.dp)) { App() } } } }
     }
 }
@@ -37,17 +38,19 @@ class MainActivity : ComponentActivity() {
     var editing by remember { mutableStateOf<Item?>(null) }
     var members by remember { mutableStateOf(false) }
     var trash by remember { mutableStateOf(false) }
-    BackHandler(editing != null || members || trash) { editing = null; members = false; trash = false }
+    var plans by remember { mutableStateOf(false) }
+    BackHandler(editing != null || members || trash || plans) { editing = null; members = false; trash = false; plans = false }
     val draft = editing
     when {
         draft != null -> Editor(draft) { editing = null }
         members -> Members { members = false }
         trash -> Trash { trash = false }
-        else -> Home({ editing = it }, { members = true }, { trash = true })
+        plans -> Plans { plans = false }
+        else -> Home({ editing = it }, { members = true }, { trash = true }, { plans = true })
     }
 }
 
-@Composable fun Home(edit: (Item) -> Unit, openMembers: () -> Unit, openTrash: () -> Unit) {
+@Composable fun Home(edit: (Item) -> Unit, openMembers: () -> Unit, openTrash: () -> Unit, openPlans: () -> Unit) {
     val c = LocalContext.current
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
@@ -80,6 +83,7 @@ class MainActivity : ComponentActivity() {
         if (Store.loadError) Text("Không đọc được dữ liệu. Hãy nhập lại từ file .zip.", color = MaterialTheme.colorScheme.error)
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         Row(Modifier.horizontalScroll(rememberScrollState())) {
+            TextButton(openPlans, enabled = !busy) { Text("Kế hoạch") }
             TextButton(openTrash, enabled = !busy) { Text("Thùng rác") }
             TextButton(openMembers, enabled = !busy) { Text("Thành viên") }
             TextButton({ exporter.launch("tai-san-${LocalDate.now()}.zip") }, enabled = !busy) { Text("Xuất zip") }
@@ -222,14 +226,20 @@ class MainActivity : ComponentActivity() {
     val db = Store.db
     val members = db.members.filter { it.deletedAt != null }
     val trashed = db.items.filter { it.deletedAt != null }
+    val plans = db.plans.filter { it.deletedAt != null }
     Column {
         TextButton(close) { Text("← Quay lại") }
-        if (members.isEmpty() && trashed.isEmpty()) Text("Thùng rác trống")
+        if (members.isEmpty() && trashed.isEmpty() && plans.isEmpty()) Text("Thùng rác trống")
         LazyColumn {
             items(members, key = { "m" + it.id }) { m ->
                 TrashRow("Thành viên: ${m.name}", m.deletedAt!!, {
                     Store.save(Store.db.copy(members = Store.db.members.map { if (it.id == m.id) it.copy(deletedAt = null) else it }))
                 }) { ask = "Xóa VĨNH VIỄN ${m.name}?" to { Store.destroy(memberIds = setOf(m.id)) } }
+            }
+            items(plans, key = { "p" + it.id }) { p ->
+                TrashRow("Ghi chú: ${p.title}", p.deletedAt!!, {
+                    Store.save(Store.db.copy(plans = Store.db.plans.map { if (it.id == p.id) it.copy(deletedAt = null) else it }))
+                }) { ask = "Xóa VĨNH VIỄN \"${p.title}\"?" to { Store.destroy(planIds = setOf(p.id)) } }
             }
             items(trashed, key = { "i" + it.id }) { i ->
                 TrashRow(i.name, i.deletedAt!!, {

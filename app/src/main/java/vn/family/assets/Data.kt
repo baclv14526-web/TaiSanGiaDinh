@@ -27,7 +27,12 @@ fun newId() = UUID.randomUUID().toString()
     val expired get() = runCatching { LocalDate.parse(expires).isBefore(LocalDate.now()) }.getOrDefault(false)
     val discard get() = condition == "Hỏng - cần vứt" || expired
 }
-@Serializable data class Db(val members: List<Member> = emptyList(), val items: List<Item> = emptyList())
+@Serializable data class Plan(
+    val id: String = newId(), val title: String = "", val type: String = "Mua sắm", val itemId: String? = null,
+    val date: String = "", val time: String = "08:00", val note: String = "",
+    val remind: Boolean = true, val done: Boolean = false, val deletedAt: Long? = null
+)
+@Serializable data class Db(val plans: List<Plan> = emptyList(), val members: List<Member> = emptyList(), val items: List<Item> = emptyList())
 
 const val TRASH_DAYS = 30
 private const val DAY = 86_400_000L
@@ -45,12 +50,14 @@ fun String.plain() = Normalizer.normalize(lowercase(), Normalizer.Form.NFD)
 object Store {
     private val json = Json { ignoreUnknownKeys = true }
     private lateinit var dir: File
+    private lateinit var app: Context
     var db by mutableStateOf(Db()); private set
     var loadError by mutableStateOf(false); private set
     val mediaDir get() = File(dir, "media").apply { mkdirs() }
 
     fun init(c: Context) {
         dir = c.filesDir
+        app = c.applicationContext
         val f = File(dir, "data.json")
         if (f.exists()) runCatching { db = json.decodeFromString<Db>(f.readText()) }.onFailure { loadError = true }
     }
@@ -61,6 +68,7 @@ object Store {
         tmp.writeText(json.encodeToString(new))
         check(tmp.renameTo(File(dir, "data.json"))) { "Không lưu được" }
         db = new
+        runCatching { Reminders.sync(app) }
     }
 
     /** Xóa ảnh/video không còn món đồ nào dùng. */
@@ -70,10 +78,10 @@ object Store {
     }
 
     /** Xóa vĩnh viễn; đồ của thành viên bị xóa hẳn sẽ thành đồ chung. */
-    fun destroy(itemIds: Set<String> = emptySet(), memberIds: Set<String> = emptySet()) {
-        if (loadError || (itemIds.isEmpty() && memberIds.isEmpty())) return
+    fun destroy(itemIds: Set<String> = emptySet(), memberIds: Set<String> = emptySet(), planIds: Set<String> = emptySet()) {
+        if (loadError || (itemIds.isEmpty() && memberIds.isEmpty() && planIds.isEmpty())) return
         val gone = db.items.filter { it.id in itemIds }
-        save(Db(db.members.filter { it.id !in memberIds },
+        save(Db(db.plans.filter { it.id !in planIds }, db.members.filter { it.id !in memberIds },
             db.items.filter { it.id !in itemIds }.map { if (it.ownerId in memberIds) it.copy(ownerId = null) else it }))
         // Chỉ xóa file của món bị hủy, không đụng ảnh đang chọn dở
         val used = db.items.flatMap { it.media }.toSet()
@@ -82,7 +90,8 @@ object Store {
 
     fun purge() = destroy(
         db.items.filter { tooOld(it.deletedAt) }.map { it.id }.toSet(),
-        db.members.filter { tooOld(it.deletedAt) }.map { it.id }.toSet())
+        db.members.filter { tooOld(it.deletedAt) }.map { it.id }.toSet(),
+        db.plans.filter { tooOld(it.deletedAt) }.map { it.id }.toSet())
 
     fun addMedia(c: Context, uri: Uri): String {
         val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(c.contentResolver.getType(uri)) ?: "bin"
