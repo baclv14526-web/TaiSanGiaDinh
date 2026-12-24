@@ -166,6 +166,7 @@ class MainActivity : ComponentActivity() {
         IndexPicker(owners.find { it?.id == i.ownerId }?.name ?: "Đồ chung", owners.map { it?.name ?: "Đồ chung" }, { n -> i = i.copy(ownerId = owners[n].let { it?.id }) })
         Picker(i.condition, CONDITIONS) { i = i.copy(condition = it) }
         Field("Vị trí", i.location) { i = i.copy(location = it) }
+        GpsField(i.lat, i.lon) { a, b -> i = i.copy(lat = a, lon = b) }
         DateField("Ngày mua / trồng / thả", i.bought) { i = i.copy(bought = it) }
         DateField("Ngày hết hạn", i.expires) { i = i.copy(expires = it) }
         OutlinedTextField(i.value?.toString() ?: "", { text -> i = i.copy(value = text.filter { it in '0'..'9' }.take(15).toLongOrNull()) },

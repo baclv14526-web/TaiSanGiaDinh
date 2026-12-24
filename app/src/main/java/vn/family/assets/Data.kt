@@ -35,6 +35,7 @@ fun Db.upgraded(): Db {
     val ownerId: String? = null, // null = đồ chung
     val location: String = "", val condition: String = CONDITIONS[0],
     val bought: String = "", val expires: String = "", val features: String = "",
+    val lat: Double? = null, val lon: Double? = null,
     val value: Long? = null, // giá trị (đồng)
     val species: String = "", val harvest: String = "", val note: String = "",
     val media: List<String> = emptyList(),
