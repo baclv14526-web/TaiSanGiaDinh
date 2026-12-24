@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -79,6 +80,8 @@ class MainActivity : ComponentActivity() {
         (!discardOnly || i.discard) &&
         listOf(i.name, i.location, i.features, i.species, i.note).joinToString(" ").plain().contains(q)
     }
+    // Đổi bộ lọc thì quay về trang đầu
+    var limit by remember(query, cat, owner, discardOnly) { mutableIntStateOf(PAGE_SIZE) }
     Column {
         if (Store.loadError) Text("Không đọc được dữ liệu. Hãy nhập lại từ file .zip.", color = MaterialTheme.colorScheme.error)
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -96,13 +99,14 @@ class MainActivity : ComponentActivity() {
             FilterChip(discardOnly, { discardOnly = !discardOnly }, { Text("Cần vứt") })
         }
         LazyColumn(Modifier.weight(1f)) {
-            items(list, key = { it.id }) { i ->
+            items(list.take(limit), key = { it.id }) { i ->
                 ListItem(
                     headlineContent = { Text(i.name) },
                     supportingContent = { Text("${i.category} • ${names[i.ownerId] ?: "Đồ chung"} • ${i.location}\n${i.condition}${if (i.expired) " • HẾT HẠN" else ""}") },
                     modifier = Modifier.clickable(enabled = !busy) { edit(i) })
                 HorizontalDivider()
             }
+            if (list.size > limit) item(key = "more") { LoadMore(list.size - limit) { limit += PAGE_SIZE } }
         }
         Button({ edit(Item()) }, Modifier.fillMaxWidth(), enabled = !busy && !Store.loadError) { Text("+ Thêm đồ / cây / giấy tờ") }
     }
@@ -258,6 +262,25 @@ class MainActivity : ComponentActivity() {
             TextButton(restore) { Text("Khôi phục") }
             TextButton(destroy) { Text("Xóa") }
         } })
+
+const val PAGE_SIZE = 20
+
+@Composable fun LoadMore(remaining: Int, load: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var loading by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
+        if (loading) CircularProgressIndicator()
+        else OutlinedButton({
+            loading = true
+            scope.launch {
+                delay(400) // đủ để thấy vòng xoay
+                load()
+                withFrameNanos { } // chờ vẽ xong trang mới
+                loading = false
+            }
+        }) { Text("Tải thêm (còn $remaining)") }
+    }
+}
 
 @Composable fun Field(label: String, value: String, change: (String) -> Unit) =
     OutlinedTextField(value, change, Modifier.fillMaxWidth(), label = { Text(label) })

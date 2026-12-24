@@ -84,6 +84,7 @@ private fun put(p: Plan) = Store.save(Store.db.copy(plans = Store.db.plans.filte
     var editing by remember { mutableStateOf<Plan?>(null) }
     val ask = rememberLauncherForActivityResult(RequestPermission()) { }
     LaunchedEffect(Unit) { if (Build.VERSION.SDK_INT >= 33) ask.launch(Manifest.permission.POST_NOTIFICATIONS) }
+    var limit by remember { mutableIntStateOf(PAGE_SIZE) }
     val current = editing
     if (current != null) {
         PlanEditor(current) { editing = null }
@@ -93,7 +94,7 @@ private fun put(p: Plan) = Store.save(Store.db.copy(plans = Store.db.plans.filte
         TextButton(close) { Text("← Quay lại") }
         val plans = Store.db.plans.filter { it.deletedAt == null }.sortedWith(compareBy({ it.done }, { it.date + it.time }))
         LazyColumn(Modifier.weight(1f)) {
-            items(plans, key = { it.id }) { p ->
+            items(plans.take(limit), key = { it.id }) { p ->
                 val late = !p.done && (p.millis() ?: Long.MAX_VALUE) < System.currentTimeMillis()
                 val item = Store.db.items.find { it.id == p.itemId && it.deletedAt == null }?.name
                 ListItem(
@@ -104,6 +105,7 @@ private fun put(p: Plan) = Store.save(Store.db.copy(plans = Store.db.plans.filte
                     modifier = Modifier.clickable { editing = p })
                 HorizontalDivider()
             }
+            if (plans.size > limit) item(key = "more") { LoadMore(plans.size - limit) { limit += PAGE_SIZE } }
         }
         Button({ editing = Plan(date = LocalDate.now().plusDays(1).toString()) }, Modifier.fillMaxWidth(), enabled = !Store.loadError) { Text("+ Thêm ghi chú") }
     }
