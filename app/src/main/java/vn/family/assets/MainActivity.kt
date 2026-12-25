@@ -181,6 +181,7 @@ class MainActivity : ComponentActivity() {
             Field("Mùa vụ thu hoạch", i.harvest) { i = i.copy(harvest = it) }
         }
         Field("Ghi chú", i.note) { i = i.copy(note = it) }
+        CaptureButtons(i.media) { i = i.copy(media = i.media + it) }
         OutlinedButton({ picker.launch(arrayOf("image/*", "video/*", "application/pdf")) }, enabled = !copying) { Text(if (copying) "Đang chép..." else "Thêm ảnh / video / PDF") }
         val shown = i.media.filter { mimeOf(it).startsWith("image/") || mimeOf(it).startsWith("video/") }
         var viewing by remember { mutableStateOf<Int?>(null) }
