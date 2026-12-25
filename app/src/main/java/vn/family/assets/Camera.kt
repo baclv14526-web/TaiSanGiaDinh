@@ -3,6 +3,7 @@ package vn.family.assets
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.CaptureVideo
+import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.activity.result.contract.ActivityResultContracts.TakePicture
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -26,6 +27,7 @@ import java.io.File
     // Một số máy trả về false dù đã quay xong, nên xét theo file
     val video = rememberLauncherForActivityResult(CaptureVideo()) { finish(true) }
 
+    var waiting by rememberSaveable { mutableStateOf("") }
     fun start(prefix: String, ext: String, max: Int, launch: (android.net.Uri) -> Unit) {
         if (media.count { mimeOf(it).startsWith(prefix) } >= max) {
             Toast.makeText(c, "Đã đủ $max tệp loại này", Toast.LENGTH_LONG).show()
@@ -38,8 +40,18 @@ import java.io.File
             Toast.makeText(c, "Không mở được camera", Toast.LENGTH_LONG).show()
         }
     }
+    fun open(kind: String) =
+        if (kind == "photo") start("image/", "jpg", MAX_IMAGES) { photo.launch(it) }
+        else start("video/", "mp4", MAX_VIDEOS) { video.launch(it) }
+    val permission = rememberLauncherForActivityResult(RequestPermission()) { granted ->
+        if (granted) open(waiting) else Toast.makeText(c, "Bạn chưa cho phép dùng camera", Toast.LENGTH_LONG).show()
+    }
+    fun request(kind: String) {
+        waiting = kind
+        permission.launch(android.Manifest.permission.CAMERA)
+    }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton({ start("image/", "jpg", MAX_IMAGES) { photo.launch(it) } }) { Text("📷 Chụp ảnh") }
-        OutlinedButton({ start("video/", "mp4", MAX_VIDEOS) { video.launch(it) } }) { Text("🎥 Quay video") }
+        OutlinedButton({ request("photo") }) { Text("📷 Chụp ảnh") }
+        OutlinedButton({ request("video") }) { Text("🎥 Quay video") }
     }
 }

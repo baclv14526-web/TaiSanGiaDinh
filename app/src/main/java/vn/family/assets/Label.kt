@@ -45,13 +45,14 @@ private fun drawLabel(i: Item): Bitmap {
         block("Kích thước: ${size.joinToString(", ").ifEmpty { "—" }}", 46f, lines = 3),
         block("Ghi chú: ${i.note.ifBlank { "—" }}", 46f, lines = 10),
         block("Mã: ${i.id}", 36f))
-    val bitmap = Bitmap.createBitmap(WIDTH, blocks.sumOf { it.height + 20 } + 80, Bitmap.Config.ARGB_8888)
+    val bitmap = Bitmap.createBitmap(WIDTH, blocks.sumOf { it.height + 20 } + 520, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
     canvas.drawColor(Color.WHITE)
     val border = Paint().apply { style = Paint.Style.STROKE; strokeWidth = 6f; color = Color.BLACK }
     canvas.drawRect(10f, 10f, WIDTH - 10f, bitmap.height - 10f, border)
     canvas.translate(50f, 40f)
     blocks.forEach { it.draw(canvas); canvas.translate(0f, it.height + 20f) }
+    canvas.drawBitmap(qrBitmap(i.id, 420), (WIDTH - 100 - 420) / 2f, 0f, null)
     return bitmap
 }
 

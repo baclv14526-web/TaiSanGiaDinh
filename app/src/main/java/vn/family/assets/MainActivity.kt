@@ -92,6 +92,7 @@ class MainActivity : ComponentActivity() {
         if (Store.loadError) Text("Không đọc được dữ liệu. Hãy nhập lại từ file .zip.", color = MaterialTheme.colorScheme.error)
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         Row(Modifier.horizontalScroll(rememberScrollState())) {
+            ScanButton(!busy, edit)
             TextButton(openPlans, enabled = !busy) { Text("Kế hoạch") }
             TextButton(openTrash, enabled = !busy) { Text("Thùng rác") }
             TextButton(openMembers, enabled = !busy) { Text("Thành viên") }
