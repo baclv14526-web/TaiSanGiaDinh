@@ -36,6 +36,9 @@ fun Db.upgraded(): Db {
     val location: String = "", val condition: String = CONDITIONS[0],
     val bought: String = "", val expires: String = "", val features: String = "",
     val lat: Double? = null, val lon: Double? = null,
+    val quantity: String = "1", val weight: String = "",
+    val length: String = "", val width: String = "", val height: String = "",
+    val color: String = "", val material: String = "", val brand: String = "", val serial: String = "",
     val value: Long? = null, // giá trị (đồng)
     val species: String = "", val harvest: String = "", val note: String = "",
     val media: List<String> = emptyList(),

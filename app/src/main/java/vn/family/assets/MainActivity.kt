@@ -84,7 +84,7 @@ class MainActivity : ComponentActivity() {
         (cat == "Mọi loại" || i.category == cat) &&
         (owner == "Mọi người" || (names[i.ownerId] ?: "Đồ chung") == owner) &&
         (!discardOnly || i.discard) &&
-        listOf(i.id, i.name, i.location, i.features, i.species, i.note).joinToString(" ").plain().contains(q)
+        listOf(i.id, i.color, i.material, i.brand, i.serial, i.name, i.location, i.features, i.species, i.note).joinToString(" ").plain().contains(q)
     }
     // Đổi bộ lọc thì quay về trang đầu
     var limit by remember(query, cat, owner, discardOnly) { mutableIntStateOf(PAGE_SIZE) }
@@ -108,7 +108,7 @@ class MainActivity : ComponentActivity() {
             items(list.take(limit), key = { it.id }) { i ->
                 ListItem(
                     headlineContent = { Text(i.name) },
-                    supportingContent = { Text("${i.category} • ${names[i.ownerId] ?: "Đồ chung"} • ${i.location}\n${i.condition}${i.value?.let { " • ${money(it)}" } ?: ""}${if (i.expired) " • HẾT HẠN" else ""}") },
+                    supportingContent = { Text("${i.category} • ${names[i.ownerId] ?: "Đồ chung"} • ${i.location}\n${i.condition}${if (i.quantity.isNotBlank() && i.quantity != "1") " • SL: ${i.quantity}" else ""}${i.value?.let { " • ${money(it)}" } ?: ""}${if (i.expired) " • HẾT HẠN" else ""}") },
                     modifier = Modifier.clickable(enabled = !busy) { edit(i) })
                 HorizontalDivider()
             }
@@ -161,6 +161,7 @@ class MainActivity : ComponentActivity() {
                 Toast.makeText(c, "Đã sao chép mã", Toast.LENGTH_SHORT).show()
             }) { Text("Sao chép") }
         }
+        LabelButton(i)
         Field("Tên", i.name) { i = i.copy(name = it) }
         Picker(i.category, CATEGORIES) { i = i.copy(category = it) }
         IndexPicker(owners.find { it?.id == i.ownerId }?.name ?: "Đồ chung", owners.map { it?.name ?: "Đồ chung" }, { n -> i = i.copy(ownerId = owners[n].let { it?.id }) })
@@ -174,6 +175,7 @@ class MainActivity : ComponentActivity() {
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             supportingText = { i.value?.let { Text(money(it)) } })
         Field("Tính năng", i.features) { i = i.copy(features = it) }
+        Details(i) { i = it }
         if (garden) {
             Field("Loại cây / cá", i.species) { i = i.copy(species = it) }
             Field("Mùa vụ thu hoạch", i.harvest) { i = i.copy(harvest = it) }
