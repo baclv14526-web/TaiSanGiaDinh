@@ -3,7 +3,6 @@ package vn.family.assets
 import android.content.Context
 import android.content.Intent
 import android.graphics.*
-import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
@@ -24,35 +23,81 @@ import java.io.File
 
 private const val WIDTH = 1181 // 10 cm ở 300 dpi
 
-/** Vẽ thẻ: chữ đen nền trắng, chiều cao tự giãn theo nội dung. */
+/** Thẻ đen trắng: viền cắt nét đứt, khung bo góc, dải tiêu đề đen, chiều cao tự giãn. */
 private fun drawLabel(i: Item): Bitmap {
-    fun block(text: String, size: Float, bold: Boolean = false, lines: Int = 2): StaticLayout {
-        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = size; color = Color.BLACK
-            if (bold) typeface = Typeface.DEFAULT_BOLD
-        }
-        return StaticLayout.Builder.obtain(text, 0, text.length, paint, WIDTH - 100)
-            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+    val left = 70f
+    val full = WIDTH - 140
+    val qrSize = 340
+    fun block(text: String, size: Float, width: Int = full, lines: Int = 2, ink: Int = Color.BLACK,
+              face: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)): StaticLayout {
+        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = size; color = ink; typeface = face }
+        return StaticLayout.Builder.obtain(text, 0, text.length, paint, width)
             .setMaxLines(lines).setEllipsize(TextUtils.TruncateAt.END).build()
     }
-    val size = listOf("Dài" to i.length, "Rộng" to i.width, "Cao" to i.height)
-        .filter { it.second.isNotBlank() }.map { "${it.first} ${it.second} cm" }.toMutableList()
-    if (i.weight.isNotBlank()) size += "Nặng ${i.weight} kg"
-    val blocks = listOf(
-        block(i.name, 76f, bold = true, lines = 3),
-        block("Loại: ${i.category}", 46f),
-        block("Số lượng: ${i.quantity.ifBlank { "—" }}", 46f),
-        block("Kích thước: ${size.joinToString(", ").ifEmpty { "—" }}", 46f, lines = 3),
-        block("Ghi chú: ${i.note.ifBlank { "—" }}", 46f, lines = 10),
-        block("Mã: ${i.id}", 36f))
-    val bitmap = Bitmap.createBitmap(WIDTH, blocks.sumOf { it.height + 20 } + 520, Bitmap.Config.ARGB_8888)
+    val heading = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+    fun caption(text: String) = block(text, 30f, face = heading, lines = 1)
+
+    val dimensions = listOf("D" to i.length, "R" to i.width, "C" to i.height)
+        .filter { it.second.isNotBlank() }.joinToString(" × ") { "${it.first} ${it.second}" }
+    val info = listOf(
+        "LOẠI" to i.category,
+        "SỐ LƯỢNG" to i.quantity.ifBlank { "—" },
+        "KÍCH THƯỚC (cm)" to dimensions.ifEmpty { "—" },
+        "CÂN NẶNG" to if (i.weight.isBlank()) "—" else "${i.weight} kg"
+    ).map { caption(it.first) to block(it.second, 50f, width = full - qrSize - 40) }
+
+    val name = block(i.name, 82f, ink = Color.WHITE, face = heading)
+    val code = block(i.id, 40f, face = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD), lines = 1)
+    val noteCaption = caption("GHI CHÚ")
+    val note = block(i.note.ifBlank { "—" }, 46f, lines = 5)
+
+    val header = name.height + 100f
+    val infoHeight = maxOf(info.sumOf { it.first.height + it.second.height + 22 }, qrSize)
+    val height = (header + 40 + code.height + 40 + infoHeight + 40 + noteCaption.height + note.height + 80).toInt()
+
+    val bitmap = Bitmap.createBitmap(WIDTH, height, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
     canvas.drawColor(Color.WHITE)
-    val border = Paint().apply { style = Paint.Style.STROKE; strokeWidth = 6f; color = Color.BLACK }
-    canvas.drawRect(10f, 10f, WIDTH - 10f, bitmap.height - 10f, border)
-    canvas.translate(50f, 40f)
-    blocks.forEach { it.draw(canvas); canvas.translate(0f, it.height + 20f) }
-    canvas.drawBitmap(qrBitmap(i.id, 420), (WIDTH - 100 - 420) / 2f, 0f, null)
+    val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.BLACK }
+    val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
+    fun text(layout: StaticLayout, x: Float, y: Float) {
+        canvas.save(); canvas.translate(x, y); layout.draw(canvas); canvas.restore()
+    }
+    fun divider(y: Float) { line.strokeWidth = 3f; canvas.drawLine(left, y, WIDTH - left, y, line) }
+
+    // Dải tiêu đề: bo hai góc trên
+    val band = Path().apply {
+        addRoundRect(30f, 30f, WIDTH - 30f, header,
+            floatArrayOf(48f, 48f, 48f, 48f, 0f, 0f, 0f, 0f), Path.Direction.CW)
+    }
+    canvas.drawPath(band, fill)
+    text(name, left, 30f + (header - 30 - name.height) / 2)
+
+    var y = header + 40
+    text(code, left, y)
+    y += code.height + 20
+    divider(y)
+    y += 20
+
+    var row = y
+    info.forEach { (label, value) ->
+        text(label, left, row); row += label.height
+        text(value, left, row); row += value.height + 22
+    }
+    canvas.drawBitmap(qrBitmap(i.id, qrSize), WIDTH - left - qrSize, y, null)
+
+    y += infoHeight + 20
+    divider(y)
+    y += 20
+    text(noteCaption, left, y)
+    text(note, left, y + noteCaption.height + 4)
+
+    line.strokeWidth = 9f
+    canvas.drawRoundRect(30f, 30f, WIDTH - 30f, height - 30f, 48f, 48f, line)
+    // Đường cắt
+    line.strokeWidth = 3f
+    line.pathEffect = DashPathEffect(floatArrayOf(18f, 14f), 0f)
+    canvas.drawRect(4f, 4f, WIDTH - 4f, height - 4f, line)
     return bitmap
 }
 
