@@ -2,6 +2,7 @@ package vn.family.assets
 
 import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import androidx.compose.runtime.*
 import kotlinx.serialization.*
@@ -42,6 +43,7 @@ fun Db.upgraded(): Db {
     val value: Long? = null, // giá trị (đồng)
     val species: String = "", val harvest: String = "", val note: String = "",
     val media: List<String> = emptyList(),
+    val fileNames: Map<String, String> = emptyMap(), // tên trong app -> tên gốc
     val deletedAt: Long? = null // khác null = đang trong thùng rác
 ) {
     val expired get() = runCatching { LocalDate.parse(expires).isBefore(LocalDate.now()) }.getOrDefault(false)
@@ -62,7 +64,7 @@ private fun tooOld(t: Long?) = t != null && System.currentTimeMillis() - t >= TR
 fun money(v: Long): String = java.text.NumberFormat.getIntegerInstance(java.util.Locale("vi", "VN")).format(v) + " đ"
 
 val CATEGORIES = listOf("Quần áo", "Giày dép", "Chăn màn", "Điện máy", "Phương tiện", "Gia dụng",
-    "Đồ làm vườn", "Cây cối", "Ao cá", "Nhà cửa", "Tường rào", "Giấy tờ - Sổ sách", "Khác")
+    "Đồ làm vườn", "Cây cối", "Ao cá", "Nhà cửa", "Tường rào", "Giấy tờ - Sổ sách", "Tài sản số", "Khác")
 val CONDITIONS = listOf("Tốt", "Cũ", "Cần sửa", "Hỏng - cần vứt")
 
 /** Bỏ dấu tiếng Việt để gõ "tu lanh" vẫn ra "Tủ lạnh". */
@@ -116,14 +118,23 @@ object Store {
         db.members.filter { tooOld(it.deletedAt) }.map { it.id }.toSet(),
         db.plans.filter { tooOld(it.deletedAt) }.map { it.id }.toSet())
 
+    fun fileName(c: Context, uri: Uri): String = runCatching {
+        c.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { if (it.moveToFirst()) it.getString(0) else null }
+    }.getOrNull() ?: uri.lastPathSegment ?: "tep"
+
     fun addMedia(c: Context, uri: Uri): String {
-        val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(c.contentResolver.getType(uri)) ?: "bin"
+        // Ưu tiên đuôi của tên gốc để không mất định dạng lạ
+        val ext = fileName(c, uri).substringAfterLast('.', "").lowercase()
+            .filter { it in 'a'..'z' || it in '0'..'9' }.take(10)
+            .ifEmpty { MimeTypeMap.getSingleton().getExtensionFromMimeType(c.contentResolver.getType(uri)) ?: "bin" }
         val name = "${newId()}.$ext"
         c.contentResolver.openInputStream(uri)!!.use { i -> File(mediaDir, name).outputStream().use { i.copyTo(it) } }
         return name
     }
 
     fun export(c: Context, uri: Uri) = ZipOutputStream(c.contentResolver.openOutputStream(uri, "wt")!!).use { z ->
+        z.setLevel(java.util.zip.Deflater.BEST_SPEED)
         z.putNextEntry(ZipEntry("data.json")); z.write(json.encodeToString(db).toByteArray())
         db.items.flatMap { it.media }.map { File(mediaDir, it) }.filter { it.exists() }.forEach { f ->
             z.putNextEntry(ZipEntry("media/${f.name}")); f.inputStream().use { it.copyTo(z) }

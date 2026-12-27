@@ -22,8 +22,8 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import java.io.File
 
-const val MAX_IMAGES = 20
-const val MAX_VIDEOS = 10
+const val MAX_IMAGES = 5000
+const val MAX_VIDEOS = 1000
 
 fun mimeOf(name: String) =
     MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.')) ?: "*/*"

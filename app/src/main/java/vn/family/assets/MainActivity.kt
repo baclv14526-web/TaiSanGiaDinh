@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -36,8 +37,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
         Store.init(applicationContext)
+        if (s == null) showStorage = phoneLow(this) // chỉ tự báo khi mới mở app và sắp đầy
         runCatching { Reminders.sync(applicationContext) }
-        setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) { Box(Modifier.safeDrawingPadding().padding(12.dp)) { App() } } } }
+        setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) { Box(Modifier.safeDrawingPadding().padding(12.dp)) { App() }; StorageDialog() } } }
     }
 }
 
@@ -84,7 +86,7 @@ class MainActivity : ComponentActivity() {
         (cat == "Mọi loại" || i.category == cat) &&
         (owner == "Mọi người" || (names[i.ownerId] ?: "Đồ chung") == owner) &&
         (!discardOnly || i.discard) &&
-        listOf(i.id, i.color, i.material, i.brand, i.serial, i.name, i.location, i.features, i.species, i.note).joinToString(" ").plain().contains(q)
+        listOf(i.fileNames.values.joinToString(" "), i.id, i.color, i.material, i.brand, i.serial, i.name, i.location, i.features, i.species, i.note).joinToString(" ").plain().contains(q)
     }
     // Đổi bộ lọc thì quay về trang đầu
     var limit by remember(query, cat, owner, discardOnly) { mutableIntStateOf(PAGE_SIZE) }
@@ -93,6 +95,7 @@ class MainActivity : ComponentActivity() {
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         Row(Modifier.horizontalScroll(rememberScrollState())) {
             ScanButton(!busy, edit)
+            TextButton({ showStorage = true }) { Text("Bộ nhớ") }
             TextButton(openPlans, enabled = !busy) { Text("Kế hoạch") }
             TextButton(openTrash, enabled = !busy) { Text("Thùng rác") }
             TextButton(openMembers, enabled = !busy) { Text("Thành viên") }
@@ -125,6 +128,12 @@ class MainActivity : ComponentActivity() {
     var i by remember { mutableStateOf(start) }
     var ask by remember { mutableStateOf(false) }
     var copying by remember { mutableStateOf(false) }
+    var duplicates by remember { mutableStateOf(emptyList<String>()) }
+    if (duplicates.isNotEmpty()) AlertDialog(
+        onDismissRequest = { duplicates = emptyList() },
+        title = { Text("Trùng ${duplicates.size} tệp, không thêm nữa") },
+        text = { Text(duplicates.take(10).joinToString("\n") + if (duplicates.size > 10) "\n…" else "") },
+        confirmButton = { TextButton({ duplicates = emptyList() }) { Text("Đã hiểu") } })
     val picker = rememberLauncherForActivityResult(OpenMultipleDocuments()) { uris ->
         scope.launch {
             copying = true
@@ -141,8 +150,28 @@ class MainActivity : ComponentActivity() {
                 if (!ok) skipped++
                 ok
             }
-            val added = withContext(Dispatchers.IO) { allowed.mapNotNull { runCatching { Store.addMedia(c, it) }.getOrNull() } }
-            i = i.copy(media = i.media + added)
+            val draft = i
+            val added = mutableListOf<Pair<String, String>>() // tên trong app to tên gốc
+            val same = mutableListOf<String>()
+            var failed = 0
+            withContext(Dispatchers.IO) {
+                // Tệp đã có: cùng tên gốc và cùng kích thước, xét mọi món (kể cả trong thùng rác)
+                val known = (Store.db.items.filter { it.id != draft.id } + draft).flatMap { item ->
+                    item.media.mapNotNull { m -> item.fileNames[m]?.let { it to File(Store.mediaDir, m).length() } }
+                }.toMutableSet()
+                allowed.forEach { uri ->
+                    runCatching {
+                        val stored = Store.addMedia(c, uri)
+                        val original = Store.fileName(c, uri)
+                        val file = File(Store.mediaDir, stored)
+                        if (known.add(original to file.length())) added.add(stored to original)
+                        else { file.delete(); same.add(original) }
+                    }.onFailure { failed++ }
+                }
+            }
+            i = i.copy(media = i.media + added.map { it.first }, fileNames = i.fileNames + added)
+            duplicates = same
+            if (failed > 0) Toast.makeText(c, "Không chép được $failed tệp", Toast.LENGTH_LONG).show()
             if (skipped > 0) Toast.makeText(c, "Bỏ qua $skipped tệp: tối đa $MAX_IMAGES ảnh, $MAX_VIDEOS video", Toast.LENGTH_LONG).show()
             copying = false
         }
@@ -183,13 +212,27 @@ class MainActivity : ComponentActivity() {
         }
         Field("Ghi chú", i.note) { i = i.copy(note = it) }
         CaptureButtons(i.media) { i = i.copy(media = i.media + it) }
-        OutlinedButton({ picker.launch(arrayOf("image/*", "video/*", "application/pdf")) }, enabled = !copying) { Text(if (copying) "Đang chép..." else "Thêm ảnh / video / PDF") }
-        val shown = i.media.filter { mimeOf(it).startsWith("image/") || mimeOf(it).startsWith("video/") }
+        if (copying) LinearProgressIndicator(Modifier.fillMaxWidth())
+        Button({ picker.launch(arrayOf("*/*")) }, enabled = !copying) { Text(if (copying) "Đang chép..." else "📎 Upload file (mọi loại)") }
+        OutlinedButton({ picker.launch(arrayOf("image/*", "video/*")) }, enabled = !copying) { Text("Thêm ảnh / video") }
+        var exporting by rememberSaveable { mutableStateOf("") }
+        val saver = rememberLauncherForActivityResult(CreateDocument("application/octet-stream")) { uri ->
+            val source = File(Store.mediaDir, exporting)
+            if (uri != null) scope.launch {
+                val result = withContext(Dispatchers.IO) { runCatching {
+                    c.contentResolver.openOutputStream(uri, "wt")!!.use { out -> source.inputStream().use { it.copyTo(out) } }
+                } }
+                Toast.makeText(c, if (result.isSuccess) "Đã lưu tệp" else "Không lưu được tệp", Toast.LENGTH_LONG).show()
+            }
+        }
+        // Chỉ tính lại khi danh sách tệp đổi, tránh giật khi gõ chữ
+        val shown = remember(i.media) { i.media.filter { mimeOf(it).startsWith("image/") || mimeOf(it).startsWith("video/") } }
+        val imageCount = remember(shown) { shown.count { mimeOf(it).startsWith("image/") } }
         var viewing by remember { mutableStateOf<Int?>(null) }
         viewing?.let { MediaViewer(shown, it) { viewing = null } }
-        Text("Ảnh ${shown.count { mimeOf(it).startsWith("image/") }}/$MAX_IMAGES • Video ${shown.count { mimeOf(it).startsWith("video/") }}/$MAX_VIDEOS")
-        Row(Modifier.horizontalScroll(rememberScrollState())) {
-            i.media.forEach { name ->
+        Text("Ảnh $imageCount/$MAX_IMAGES • Video ${shown.size - imageCount}/$MAX_VIDEOS")
+        LazyRow {
+            items(i.media, key = { it }) { name ->
                 val f = File(Store.mediaDir, name)
                 val type = mimeOf(name)
                 Column(Modifier.padding(end = 8.dp)) {
@@ -198,12 +241,13 @@ class MainActivity : ComponentActivity() {
                         else runCatching {
                             val u = FileProvider.getUriForFile(c, "${c.packageName}.files", f)
                             c.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(u, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-                        }
+                        }.onFailure { Toast.makeText(c, "Máy không có app mở loại tệp này. Dùng nút Lưu ra.", Toast.LENGTH_LONG).show() }
                     }, Modifier.size(110.dp)) {
                         if (type.startsWith("image/")) AsyncImage(f, null, Modifier.fillMaxSize())
-                        else Text(if (type.startsWith("video/")) "▶ Video" else "Tài liệu", Modifier.padding(16.dp))
+                        else Text((if (type.startsWith("video/")) "▶ " else "📄 ") + (i.fileNames[name] ?: name.substringAfterLast('.').uppercase()), Modifier.padding(8.dp), maxLines = 4)
                     }
-                    TextButton({ i = i.copy(media = i.media - name) }) { Text("Gỡ") }
+                    TextButton({ exporting = name; saver.launch(i.fileNames[name] ?: name) }) { Text("Lưu ra") }
+                    TextButton({ i = i.copy(media = i.media - name, fileNames = i.fileNames - name) }) { Text("Gỡ") }
                 }
             }
         }
