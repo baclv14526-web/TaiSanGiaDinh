@@ -67,6 +67,7 @@ class MainActivity : ComponentActivity() {
     var owner by remember { mutableStateOf("Mọi người") }
     var discardOnly by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    var lentOnly by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<android.net.Uri?>(null) }
     fun io(done: String, block: () -> Unit) = scope.launch {
         busy = true
@@ -86,10 +87,11 @@ class MainActivity : ComponentActivity() {
         (cat == "Mọi loại" || i.category == cat) &&
         (owner == "Mọi người" || (names[i.ownerId] ?: "Đồ chung") == owner) &&
         (!discardOnly || i.discard) &&
-        listOf(i.fileNames.values.joinToString(" "), i.id, i.color, i.material, i.brand, i.serial, i.name, i.location, i.features, i.species, i.note).joinToString(" ").plain().contains(q)
-    }
-    // Đổi bộ lọc thì quay về trang đầu
-    var limit by remember(query, cat, owner, discardOnly) { mutableIntStateOf(PAGE_SIZE) }
+        (!lentOnly || i.loans.isNotEmpty()) &&
+        listOf(i.loans.joinToString(" ") { it.name }, i.fileNames.values.joinToString(" "), i.id, i.color, i.material, i.brand, i.serial, i.name, i.location, i.features, i.species, i.note).joinToString(" ").plain().contains(q)
+    }.sortedFor(itemSort)
+    // Đổi bộ lọc hoặc cách sắp xếp thì quay về trang đầu
+    var limit by remember(query, cat, owner, discardOnly, lentOnly, itemSort) { mutableIntStateOf(PAGE_SIZE) }
     Column {
         if (Store.loadError) Text("Không đọc được dữ liệu. Hãy nhập lại từ file .zip.", color = MaterialTheme.colorScheme.error)
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -104,15 +106,17 @@ class MainActivity : ComponentActivity() {
         }
         Field("Tìm tên, vị trí, ghi chú...", query) { query = it }
         Row(Modifier.horizontalScroll(rememberScrollState())) {
+            Picker("⇅ $itemSort", SORTS) { itemSort = it }
             Picker(cat, listOf("Mọi loại") + CATEGORIES) { cat = it }
             Picker(owner, listOf("Mọi người", "Đồ chung") + names.values) { owner = it }
             FilterChip(discardOnly, { discardOnly = !discardOnly }, { Text("Cần vứt") })
+            FilterChip(lentOnly, { lentOnly = !lentOnly }, { Text("Đang mượn") }, Modifier.padding(start = 6.dp))
         }
         LazyColumn(Modifier.weight(1f)) {
             items(list.take(limit), key = { it.id }) { i ->
                 ListItem(
                     headlineContent = { Text(i.name) },
-                    supportingContent = { Text("${i.category} • ${names[i.ownerId] ?: "Đồ chung"} • ${i.location}\n${i.condition}${if (i.quantity.isNotBlank() && i.quantity != "1") " • SL: ${i.quantity}" else ""}${i.value?.let { " • ${money(it)}" } ?: ""}${if (i.expired) " • HẾT HẠN" else ""}") },
+                    supportingContent = { Text("${i.category} • ${names[i.ownerId] ?: "Đồ chung"} • ${i.location}\n${i.condition}${if (i.quantity.isNotBlank() && i.quantity != "1") " • SL: ${i.quantity}" else ""}${i.value?.let { " • ${money(it)}" } ?: ""}${if (i.expired) " • HẾT HẠN" else ""}${if (i.loans.isNotEmpty()) "\nĐang mượn: ${i.loans.joinToString { it.name }}${if (i.loans.any { it.overdue }) " • QUÁ HẠN" else ""}" else ""}") },
                     modifier = Modifier.clickable(enabled = !busy) { edit(i) })
                 HorizontalDivider()
             }
@@ -200,6 +204,7 @@ class MainActivity : ComponentActivity() {
         GpsField(i.lat, i.lon) { a, b -> i = i.copy(lat = a, lon = b) }
         DateField("Ngày mua / trồng / thả", i.bought) { i = i.copy(bought = it) }
         DateField("Ngày hết hạn", i.expires) { i = i.copy(expires = it) }
+        ExpiryBanner(i.expires)
         OutlinedTextField(i.value?.toString() ?: "", { text -> i = i.copy(value = text.filter { it in '0'..'9' }.take(15).toLongOrNull()) },
             Modifier.fillMaxWidth(), label = { Text("Giá trị (đồng)") }, singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -211,6 +216,7 @@ class MainActivity : ComponentActivity() {
             Field("Mùa vụ thu hoạch", i.harvest) { i = i.copy(harvest = it) }
         }
         Field("Ghi chú", i.note) { i = i.copy(note = it) }
+        LoanList(i.loans) { i = i.copy(loans = it) }
         CaptureButtons(i.media) { i = i.copy(media = i.media + it) }
         if (copying) LinearProgressIndicator(Modifier.fillMaxWidth())
         Button({ picker.launch(arrayOf("*/*")) }, enabled = !copying) { Text(if (copying) "Đang chép..." else "📎 Upload file (mọi loại)") }
@@ -252,7 +258,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         Button({
-            Store.save(Store.db.copy(items = Store.db.items.filter { it.id != i.id } + i)); Store.cleanMedia(); close()
+            Store.save(Store.db.copy(items = Store.db.items.filter { it.id != i.id } + if (i == start) i else i.copy(updated = System.currentTimeMillis()))); Store.cleanMedia(); close()
         }, enabled = !copying && i.name.isNotBlank() && dateOk(i.bought) && dateOk(i.expires)) { Text("Lưu") }
         Row {
             TextButton(close) { Text("Hủy") }

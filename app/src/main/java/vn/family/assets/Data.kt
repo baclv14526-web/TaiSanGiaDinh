@@ -31,6 +31,7 @@ fun Db.upgraded(): Db {
 }
 
 @Serializable data class Member(val id: String = newId(), val name: String, val deletedAt: Long? = null)
+@Serializable data class Loan(val name: String, val borrowed: String = "", val due: String = "")
 @Serializable data class Item(
     val id: String = newId(), val name: String = "", val category: String = CATEGORIES[0],
     val ownerId: String? = null, // null = đồ chung
@@ -40,6 +41,8 @@ fun Db.upgraded(): Db {
     val quantity: String = "1", val weight: String = "",
     val length: String = "", val width: String = "", val height: String = "",
     val color: String = "", val material: String = "", val brand: String = "", val serial: String = "",
+    val loans: List<Loan> = emptyList(),
+    val updated: Long = 0, // lần sửa cuối
     val value: Long? = null, // giá trị (đồng)
     val species: String = "", val harvest: String = "", val note: String = "",
     val media: List<String> = emptyList(),
@@ -62,6 +65,30 @@ fun daysLeft(deletedAt: Long) = (TRASH_DAYS - (System.currentTimeMillis() - dele
 private fun tooOld(t: Long?) = t != null && System.currentTimeMillis() - t >= TRASH_DAYS * DAY
 
 fun money(v: Long): String = java.text.NumberFormat.getIntegerInstance(java.util.Locale("vi", "VN")).format(v) + " đ"
+
+val SORTS = listOf("Mới thêm", "Cũ nhất", "Mới sửa", "Tên A → Z", "Tên Z → A",
+    "Giá trị cao → thấp", "Giá trị thấp → cao", "Sắp hết hạn", "Mới mua")
+var itemSort by mutableStateOf(SORTS[0]) // giữ lựa chọn khi mở món đồ rồi quay lại
+
+/** Thời điểm tạo lấy từ 48 bit đầu của UUID v7. */
+private fun Item.created() = runCatching { UUID.fromString(id).mostSignificantBits ushr 16 }.getOrDefault(0L)
+
+fun List<Item>.sortedFor(sort: String): List<Item> {
+    val collator = java.text.Collator.getInstance(java.util.Locale("vi", "VN"))
+    val byName = Comparator<Item> { a, b -> collator.compare(a.name, b.name) }
+    return when (sort) {
+        "Cũ nhất" -> sortedBy { it.created() }
+        "Mới sửa" -> sortedByDescending { maxOf(it.updated, it.created()) }
+        "Tên A → Z" -> sortedWith(byName)
+        "Tên Z → A" -> sortedWith(byName.reversed())
+        // món chưa nhập giá trị hoặc ngày luôn nằm cuối
+        "Giá trị cao → thấp" -> sortedByDescending { it.value ?: -1L }
+        "Giá trị thấp → cao" -> sortedBy { it.value ?: Long.MAX_VALUE }
+        "Sắp hết hạn" -> sortedBy { it.expires.ifBlank { "9999" } }
+        "Mới mua" -> sortedByDescending { it.bought }
+        else -> sortedByDescending { it.created() }
+    }
+}
 
 val CATEGORIES = listOf("Quần áo", "Giày dép", "Chăn màn", "Điện máy", "Phương tiện", "Gia dụng",
     "Đồ làm vườn", "Cây cối", "Ao cá", "Nhà cửa", "Tường rào", "Giấy tờ - Sổ sách", "Tài sản số", "Khác")
