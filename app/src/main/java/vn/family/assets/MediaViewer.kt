@@ -52,7 +52,7 @@ fun mimeOf(name: String) =
                         else listOf(0.5f to "50%", 1f to "100%", 1.5f to "150%", 2f to "200%")
                     options.forEach { (value, label) ->
                         FilterChip((if (video) speed else zoom) == value,
-                            { if (video) speed = value else zoom = value },
+                            { if (video) speed = value else zoom = value; Unit },
                             { Text(label) }, Modifier.padding(end = 6.dp))
                     }
                 }

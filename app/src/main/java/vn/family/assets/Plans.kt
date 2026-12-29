@@ -26,7 +26,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.app.NotificationCompat
 import java.time.*
 
-val PLAN_TYPES = listOf("Mua sắm", "Thay thế", "Sửa chữa")
+val PLAN_TYPES = listOf("Mua sắm", "Thay thế", "Sửa chữa", "Bảo dưỡng")
 
 /** Thời điểm hẹn (mili giây), null nếu ngày giờ không hợp lệ. */
 fun Plan.millis() = runCatching {
@@ -85,6 +85,8 @@ private fun put(p: Plan) = Store.save(Store.db.copy(plans = Store.db.plans.filte
     val ask = rememberLauncherForActivityResult(RequestPermission()) { }
     LaunchedEffect(Unit) { if (Build.VERSION.SDK_INT >= 33) ask.launch(Manifest.permission.POST_NOTIFICATIONS) }
     var limit by remember { mutableIntStateOf(PAGE_SIZE) }
+    var finishing by remember { mutableStateOf<Plan?>(null) }
+    finishing?.let { DoneDialog(it) { finishing = null } }
     val current = editing
     if (current != null) {
         PlanEditor(current) { editing = null }
@@ -99,8 +101,8 @@ private fun put(p: Plan) = Store.save(Store.db.copy(plans = Store.db.plans.filte
                 val item = Store.db.items.find { it.id == p.itemId && it.deletedAt == null }?.name
                 ListItem(
                     headlineContent = { Text(p.title) },
-                    supportingContent = { Text("${p.type} • ${p.date} ${p.time}${item?.let { " • $it" } ?: ""}${if (late) " • QUÁ HẠN" else ""}${if (p.remind) " • 🔔" else ""}") },
-                    leadingContent = { Checkbox(p.done, { put(p.copy(done = it)) }) },
+                    supportingContent = { Text("${p.type} • ${p.date} ${p.time}${item?.let { " • $it" } ?: ""}${if (late) " • QUÁ HẠN" else ""}${if (p.remind) " • 🔔" else ""}${if (p.repeatMonths > 0) " • ${repeatLabel(p.repeatMonths)}" else ""}") },
+                    leadingContent = { Checkbox(p.done, { if (it && p.repeatMonths > 0) finishing = p else put(p.copy(done = it)); Unit }) },
                     trailingContent = { TextButton({ sendToCalendar(c, p) }) { Text("Gửi lịch") } },
                     modifier = Modifier.clickable { editing = p })
                 HorizontalDivider()
@@ -136,6 +138,7 @@ private fun put(p: Plan) = Store.save(Store.db.copy(plans = Store.db.plans.filte
                 TimePickerDialog(c, { _, h, m -> p = p.copy(time = LocalTime.of(h, m).toString()) }, t.hour, t.minute, true).show()
             }) { Text("Giờ ${p.time}") }
         }
+        Picker(repeatLabel(p.repeatMonths), REPEATS.map(::repeatLabel)) { label -> p = p.copy(repeatMonths = REPEATS.first { repeatLabel(it) == label }) }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Switch(p.remind, { p = p.copy(remind = it) }); Text("  Nhắc tôi")
         }

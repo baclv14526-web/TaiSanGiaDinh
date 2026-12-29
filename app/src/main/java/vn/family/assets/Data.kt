@@ -55,9 +55,13 @@ fun Db.upgraded(): Db {
 @Serializable data class Plan(
     val id: String = newId(), val title: String = "", val type: String = "Mua sắm", val itemId: String? = null,
     val date: String = "", val time: String = "08:00", val note: String = "",
+    val repeatMonths: Int = 0,
     val remind: Boolean = true, val done: Boolean = false, val deletedAt: Long? = null
 )
-@Serializable data class Db(val plans: List<Plan> = emptyList(), val members: List<Member> = emptyList(), val items: List<Item> = emptyList())
+@Serializable data class Service(
+    val id: String = newId(), val itemId: String, val date: String, val title: String, val cost: Long? = null
+)
+@Serializable data class Db(val services: List<Service> = emptyList(), val plans: List<Plan> = emptyList(), val members: List<Member> = emptyList(), val items: List<Item> = emptyList())
 
 const val TRASH_DAYS = 30
 private const val DAY = 86_400_000L
@@ -133,8 +137,11 @@ object Store {
     fun destroy(itemIds: Set<String> = emptySet(), memberIds: Set<String> = emptySet(), planIds: Set<String> = emptySet()) {
         if (loadError || (itemIds.isEmpty() && memberIds.isEmpty() && planIds.isEmpty())) return
         val gone = db.items.filter { it.id in itemIds }
-        save(Db(db.plans.filter { it.id !in planIds }, db.members.filter { it.id !in memberIds },
-            db.items.filter { it.id !in itemIds }.map { if (it.ownerId in memberIds) it.copy(ownerId = null) else it }))
+        save(db.copy(
+            services = db.services.filter { it.itemId !in itemIds },
+            plans = db.plans.filter { it.id !in planIds },
+            members = db.members.filter { it.id !in memberIds },
+            items = db.items.filter { it.id !in itemIds }.map { if (it.ownerId in memberIds) it.copy(ownerId = null) else it }))
         // Chỉ xóa file của món bị hủy, không đụng ảnh đang chọn dở
         val used = db.items.flatMap { it.media }.toSet()
         gone.flatMap { it.media }.filter { it !in used }.forEach { File(mediaDir, it).delete() }

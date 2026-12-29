@@ -217,6 +217,7 @@ class MainActivity : ComponentActivity() {
         }
         Field("Ghi chú", i.note) { i = i.copy(note = it) }
         LoanList(i.loans) { i = i.copy(loans = it) }
+        Maintenance(i.id)
         CaptureButtons(i.media) { i = i.copy(media = i.media + it) }
         if (copying) LinearProgressIndicator(Modifier.fillMaxWidth())
         Button({ picker.launch(arrayOf("*/*")) }, enabled = !copying) { Text(if (copying) "Đang chép..." else "📎 Upload file (mọi loại)") }
@@ -248,6 +249,7 @@ class MainActivity : ComponentActivity() {
                             val u = FileProvider.getUriForFile(c, "${c.packageName}.files", f)
                             c.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(u, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
                         }.onFailure { Toast.makeText(c, "Máy không có app mở loại tệp này. Dùng nút Lưu ra.", Toast.LENGTH_LONG).show() }
+                        Unit
                     }, Modifier.size(110.dp)) {
                         if (type.startsWith("image/")) AsyncImage(f, null, Modifier.fillMaxSize())
                         else Text((if (type.startsWith("video/")) "▶ " else "📄 ") + (i.fileNames[name] ?: name.substringAfterLast('.').uppercase()), Modifier.padding(8.dp), maxLines = 4)
