@@ -77,14 +77,17 @@ fun sendToCalendar(c: Context, p: Plan) {
         .onFailure { Toast.makeText(c, "Máy chưa có ứng dụng lịch", Toast.LENGTH_LONG).show() }
 }
 
-private fun put(p: Plan) = Store.save(Store.db.copy(plans = Store.db.plans.filter { it.id != p.id } + p))
+private fun put(p: Plan) {
+    val old = Store.db.plans
+    Store.save(Store.db.copy(plans = if (old.any { it.id == p.id }) old.map { if (it.id == p.id) p else it } else old + p))
+}
 
 @Composable fun Plans(close: () -> Unit) {
     val c = LocalContext.current
     var editing by remember { mutableStateOf<Plan?>(null) }
     val ask = rememberLauncherForActivityResult(RequestPermission()) { }
     LaunchedEffect(Unit) { if (Build.VERSION.SDK_INT >= 33) ask.launch(Manifest.permission.POST_NOTIFICATIONS) }
-    var limit by remember { mutableIntStateOf(PAGE_SIZE) }
+    var limit by remember(planSort) { mutableIntStateOf(PAGE_SIZE) }
     var finishing by remember { mutableStateOf<Plan?>(null) }
     finishing?.let { DoneDialog(it) { finishing = null } }
     val current = editing
@@ -94,7 +97,8 @@ private fun put(p: Plan) = Store.save(Store.db.copy(plans = Store.db.plans.filte
     }
     Column {
         TextButton(close) { Text("← Quay lại") }
-        val plans = Store.db.plans.filter { it.deletedAt == null }.sortedWith(compareBy({ it.done }, { it.date + it.time }))
+        val plans = Store.db.plans.filter { it.deletedAt == null }.sortedPlans(planSort)
+        Picker("⇅ $planSort", PLAN_SORTS) { planSort = it }
         LazyColumn(Modifier.weight(1f)) {
             items(plans.take(limit), key = { it.id }) { p ->
                 val late = !p.done && (p.millis() ?: Long.MAX_VALUE) < System.currentTimeMillis()

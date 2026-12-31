@@ -80,6 +80,7 @@ private fun Item.created() = runCatching { UUID.fromString(id).mostSignificantBi
 fun List<Item>.sortedFor(sort: String): List<Item> {
     val collator = java.text.Collator.getInstance(java.util.Locale("vi", "VN"))
     val byName = Comparator<Item> { a, b -> collator.compare(a.name, b.name) }
+    val newest = asReversed().sortedByDescending { it.created() }
     return when (sort) {
         "Cũ nhất" -> sortedBy { it.created() }
         "Mới sửa" -> sortedByDescending { maxOf(it.updated, it.created()) }
@@ -90,7 +91,7 @@ fun List<Item>.sortedFor(sort: String): List<Item> {
         "Giá trị thấp → cao" -> sortedBy { it.value ?: Long.MAX_VALUE }
         "Sắp hết hạn" -> sortedBy { it.expires.ifBlank { "9999" } }
         "Mới mua" -> sortedByDescending { it.bought }
-        else -> sortedByDescending { it.created() }
+        else -> newest
     }
 }
 

@@ -287,8 +287,10 @@ class MainActivity : ComponentActivity() {
             Store.save(Store.db.copy(members = if (current == null) old + m else old.map { if (it.id == m.id) m else it }))
             current = null; name = ""
         }, enabled = name.isNotBlank() && !Store.loadError) { Text(if (current == null) "Thêm" else "Lưu tên") }
+        Picker("⇅ $memberSort", MEMBER_SORTS) { memberSort = it }
+        val sorted = Store.db.members.filter { it.deletedAt == null }.sortedMembers(memberSort, Store.db.items)
         LazyColumn {
-            items(Store.db.members.filter { it.deletedAt == null }, key = { it.id }) { m ->
+            items(sorted, key = { it.id }) { m ->
                 Row {
                     Text(m.name, Modifier.weight(1f).padding(12.dp))
                     TextButton({ current = m; name = m.name }) { Text("Sửa") }
