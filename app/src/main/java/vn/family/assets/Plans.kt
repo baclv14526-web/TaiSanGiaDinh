@@ -100,11 +100,11 @@ private fun put(p: Plan) {
         val plans = Store.db.plans.filter { it.deletedAt == null }.sortedPlans(planSort)
         Picker("⇅ $planSort", PLAN_SORTS) { planSort = it }
         LazyColumn(Modifier.weight(1f)) {
-            items(plans.take(limit), key = { it.id }) { p ->
+            itemsIndexed(plans.take(limit), key = { _, it -> it.id }) { n, p ->
                 val late = !p.done && (p.millis() ?: Long.MAX_VALUE) < System.currentTimeMillis()
                 val item = Store.db.items.find { it.id == p.itemId && it.deletedAt == null }?.name
                 ListItem(
-                    headlineContent = { Text(p.title) },
+                    headlineContent = { Text("${n + 1}. ${p.title}") },
                     supportingContent = { Text("${p.type} • ${p.date} ${p.time}${item?.let { " • $it" } ?: ""}${if (late) " • QUÁ HẠN" else ""}${if (p.remind) " • 🔔" else ""}${if (p.repeatMonths > 0) " • ${repeatLabel(p.repeatMonths)}" else ""}") },
                     leadingContent = { Checkbox(p.done, { if (it && p.repeatMonths > 0) finishing = p else put(p.copy(done = it)); Unit }) },
                     trailingContent = { TextButton({ sendToCalendar(c, p) }) { Text("Gửi lịch") } },

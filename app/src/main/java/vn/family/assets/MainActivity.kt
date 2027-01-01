@@ -113,9 +113,9 @@ class MainActivity : ComponentActivity() {
             FilterChip(lentOnly, { lentOnly = !lentOnly }, { Text("Đang mượn") }, Modifier.padding(start = 6.dp))
         }
         LazyColumn(Modifier.weight(1f)) {
-            items(list.take(limit), key = { it.id }) { i ->
+            itemsIndexed(list.take(limit), key = { _, it -> it.id }) { n, i ->
                 ListItem(
-                    headlineContent = { Text(i.name) },
+                    headlineContent = { Text("${n + 1}. ${i.name}") },
                     supportingContent = { Text("${i.category} • ${names[i.ownerId] ?: "Đồ chung"} • ${i.location}\n${i.condition}${if (i.quantity.isNotBlank() && i.quantity != "1") " • SL: ${i.quantity}" else ""}${i.value?.let { " • ${money(it)}" } ?: ""}${if (i.expired) " • HẾT HẠN" else ""}${if (i.loans.isNotEmpty()) "\nĐang mượn: ${i.loans.joinToString { it.name }}${if (i.loans.any { it.overdue }) " • QUÁ HẠN" else ""}" else ""}") },
                     modifier = Modifier.clickable(enabled = !busy) { edit(i) })
                 HorizontalDivider()
@@ -290,9 +290,9 @@ class MainActivity : ComponentActivity() {
         Picker("⇅ $memberSort", MEMBER_SORTS) { memberSort = it }
         val sorted = Store.db.members.filter { it.deletedAt == null }.sortedMembers(memberSort, Store.db.items)
         LazyColumn {
-            items(sorted, key = { it.id }) { m ->
+            itemsIndexed(sorted, key = { _, it -> it.id }) { n, m ->
                 Row {
-                    Text(m.name, Modifier.weight(1f).padding(12.dp))
+                    Text("${n + 1}. ${m.name}", Modifier.weight(1f).padding(12.dp))
                     TextButton({ current = m; name = m.name }) { Text("Sửa") }
                     TextButton({ removing = m }) { Text("Xóa") }
                 }
@@ -312,18 +312,18 @@ class MainActivity : ComponentActivity() {
         TextButton(close) { Text("← Quay lại") }
         if (members.isEmpty() && trashed.isEmpty() && plans.isEmpty()) Text("Thùng rác trống")
         LazyColumn {
-            items(members, key = { "m" + it.id }) { m ->
-                TrashRow("Thành viên: ${m.name}", m.deletedAt!!, {
+            itemsIndexed(members, key = { _, it -> "m" + it.id }) { n, m ->
+                TrashRow("${n + 1}. Thành viên: ${m.name}", m.deletedAt!!, {
                     Store.save(Store.db.copy(members = Store.db.members.map { if (it.id == m.id) it.copy(deletedAt = null) else it }))
                 }) { ask = "Xóa VĨNH VIỄN ${m.name}?" to { Store.destroy(memberIds = setOf(m.id)) } }
             }
-            items(plans, key = { "p" + it.id }) { p ->
-                TrashRow("Ghi chú: ${p.title}", p.deletedAt!!, {
+            itemsIndexed(plans, key = { _, it -> "p" + it.id }) { n, p ->
+                TrashRow("${members.size + n + 1}. Ghi chú: ${p.title}", p.deletedAt!!, {
                     Store.save(Store.db.copy(plans = Store.db.plans.map { if (it.id == p.id) it.copy(deletedAt = null) else it }))
                 }) { ask = "Xóa VĨNH VIỄN \"${p.title}\"?" to { Store.destroy(planIds = setOf(p.id)) } }
             }
-            items(trashed, key = { "i" + it.id }) { i ->
-                TrashRow(i.name, i.deletedAt!!, {
+            itemsIndexed(trashed, key = { _, it -> "i" + it.id }) { n, i ->
+                TrashRow("${members.size + plans.size + n + 1}. ${i.name}", i.deletedAt!!, {
                     Store.save(Store.db.copy(items = Store.db.items.map { if (it.id == i.id) it.copy(deletedAt = null) else it }))
                 }) { ask = "Xóa VĨNH VIỄN \"${i.name}\"?" to { Store.destroy(itemIds = setOf(i.id)) } }
             }
